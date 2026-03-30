@@ -1,0 +1,538 @@
+=============================================================================
+  mobilize-fabric-lib — Bridge & Wrapper Plan
+  Base version: MC 1.21 (Yarn mappings) — starting point
+  Future versions: one branch + Maven publish per MC version
+  Generated from: Better Player Visibility source analysis
+  Yarn values confirmed from: master branch source
+  Mojang values confirmed from: 26.1 branch source
+=============================================================================
+
+PURPOSE
+-------
+Isolate mod code from direct Minecraft API calls so that when MC renames
+something, only the library needs updating, not every mod.
+
+Versioning scheme:  lib_version+mc_version  (e.g. 1.0.0+1.21)
+Published via:      ./gradlew publishToMavenLocal  (one publish per MC version)
+Bundled via:        Fabric Loom `include` (Jar-in-Jar)
+
+Mixins are intentionally excluded — they must use real MC class/method names.
+
+=============================================================================
+  DESIGN PATTERNS
+=============================================================================
+
+  BRIDGE  — static utility class, access point to MC API
+            Example: ClientBridge.reloadRenderer()
+
+  WRAPPER — object returned by a bridge, has its own chainable methods
+            Example: MainPlayer player = PlayerBridge.get();
+                     player.uuid()   player.name()   player.pos()
+
+VERSION MISMATCH RULE
+  If a method/field does not exist in all supported versions, the method
+  returns Optional<T>. Mod code uses .ifPresent() / .orElse() and skips
+  gracefully on versions that lack it.
+
+MULTI-VERSION STRATEGY
+  mobilize-lib/
+    branch: mc/1.21     ← base, Yarn mappings
+    branch: mc/1.21.4   ← add as needed
+    branch: mc/26.1     ← Mojang mappings
+
+  Bridge/wrapper interfaces are identical across branches.
+  Only implementation bodies differ (they call different MC names).
+  When porting: update implementations → publishToMavenLocal → update mod version pin.
+
+=============================================================================
+  CATEGORY 1 — TEXT / COMPONENT
+=============================================================================
+
+BRIDGE: TextBridge  (static)
+  literal(String)       1.21:  Text.literal(text)            26.1:  Component.literal(text)
+  empty()               1.21:  Text.empty()                  26.1:  Component.empty()
+  translatable(String)  1.21:  Text.translatable(key)        26.1:  Component.translatable(key)
+  append(a, b)          both:  a.append(b)                   (unchanged)
+
+  Re-exported types (mods import these, never MC classes directly):
+    LibText         wraps  1.21: net.minecraft.text.Text
+                           26.1: net.minecraft.network.chat.Component
+    LibMutableText  wraps  1.21: net.minecraft.text.MutableText
+                           26.1: net.minecraft.network.chat.MutableComponent
+
+BRIDGE: StyleBridge
+  withColor(int rgb)    both:  Style.EMPTY.withColor(TextColor.fromRgb(rgb))
+  withFormatting(f)     both:  Style.EMPTY.withColor(f)
+  empty()               both:  Style.EMPTY
+
+  Types:
+    Style      1.21: net.minecraft.text.Style            26.1: net.minecraft.network.chat.Style
+    TextColor  1.21: net.minecraft.text.TextColor        26.1: net.minecraft.network.chat.TextColor
+
+BRIDGE / ENUM: FormattingBridge  →  LibFormatting enum
+  Re-export: BLACK, RED, GREEN, YELLOW, BLUE, AQUA, WHITE, GRAY, DARK_GRAY, GOLD, etc.
+    1.21: net.minecraft.util.Formatting
+    26.1: net.minecraft.ChatFormatting
+
+=============================================================================
+  CATEGORY 2 — CLIENT
+=============================================================================
+
+BRIDGE: ClientBridge  (static)
+  reloadRenderer()      1.21:  MinecraftClient.getInstance().worldRenderer.reload()
+                        26.1:  Minecraft.getInstance().levelRenderer.allChanged()
+
+  openScreen(screen)    both:  [client].setScreen(screen)   (method name unchanged)
+
+  Class rename:
+    1.21: net.minecraft.client.MinecraftClient
+    26.1: net.minecraft.client.Minecraft
+
+  Field renames on the client instance:
+    1.21: client.worldRenderer          26.1: client.levelRenderer
+    1.21: client.world                  26.1: client.level
+    1.21: client.getNetworkHandler()    26.1: client.getConnection()
+
+=============================================================================
+  CATEGORY 3 — MAIN PLAYER
+=============================================================================
+
+BRIDGE: PlayerBridge  (static)
+  get()    →  returns MainPlayer wrapping the local player (null if not in world)
+
+WRAPPER: MainPlayer
+  Internally holds:
+    1.21: AbstractClientPlayerEntity  (net.minecraft.client.network.AbstractClientPlayerEntity)
+    26.1: AbstractClientPlayer        (net.minecraft.client.player.AbstractClientPlayer)
+
+  Methods:
+    uuid()            1.21: player.getUuid()                 26.1: player.getUUID()
+    name()            both: player.getGameProfile().getName()
+    profileId()       both: player.getGameProfile().getId()
+    pos()             1.21: player.getPos()                  26.1: player.position()       (TODO: VERIFY 26.1)
+    blockPos()        1.21: player.getBlockPos()             26.1: player.blockPosition()  (TODO: VERIFY 26.1)
+    mainHandItem()    1.21: player.getMainHandStack()        26.1: player.getMainHandItem()
+    isLocalPlayer()   1.21: player.isMainPlayer()            26.1: player.isLocalPlayer()
+    entityId()        both: player.getId()
+    gameMode()        →  returns LibGameMode  (see Category 10)
+    isCreative()      →  gameMode() == LibGameMode.CREATIVE
+
+  Optional (version-gated):
+    ping()            →  Optional<Integer>  sourced from ConnectionBridge.getPlayerInfo(uuid)
+
+=============================================================================
+  CATEGORY 4 — ONLINE PLAYERS
+=============================================================================
+
+BRIDGE: OnlinePlayersBridge  (static)
+  getAll()            1.21: world.getPlayers()               26.1: level.players()
+                      → returns List<PlayerWrapper>
+  getByUUID(UUID)     → filter from getAll()
+  getByName(String)   → filter from getAll()
+
+WRAPPER: PlayerWrapper  (wraps AbstractClientPlayerEntity / AbstractClientPlayer)
+  uuid()              1.21: player.getUuid()                 26.1: player.getUUID()
+  name()              both: player.getGameProfile().getName()
+  profileId()         both: player.getGameProfile().getId()
+  isLocalPlayer()     1.21: player.isMainPlayer()            26.1: player.isLocalPlayer()
+  entityId()          both: player.getId()
+  pos()               1.21: player.getPos()                  26.1: player.position()  (TODO: VERIFY 26.1)
+
+  Note: MainPlayer can extend or delegate to PlayerWrapper since the local
+  player is also an AbstractClientPlayer.
+
+=============================================================================
+  CATEGORY 5 — WORLD / LEVEL
+=============================================================================
+
+BRIDGE: LevelBridge  (static)
+  getPlayers()        1.21: MinecraftClient.getInstance().world.getPlayers()
+                      26.1: Minecraft.getInstance().level.players()
+                      → returns List<PlayerWrapper>
+
+  getEntities()       1.21: MinecraftClient.getInstance().world.getEntities()
+                      26.1: Minecraft.getInstance().level.entitiesForRendering()  (TODO: VERIFY 26.1)
+                      → returns Iterable<Entity>
+
+  Class renames:
+    1.21: net.minecraft.client.world.ClientWorld
+    26.1: net.minecraft.client.multiplayer.ClientLevel
+
+  Field rename on client:
+    1.21: client.world          26.1: client.level
+
+=============================================================================
+  CATEGORY 6 — NETWORK / CONNECTION
+=============================================================================
+
+BRIDGE: ConnectionBridge  (static)
+  getOnlinePlayers()         1.21: client.getNetworkHandler().getPlayerList()
+                             26.1: client.getConnection().getOnlinePlayers()
+                             → returns Collection<PlayerInfoWrapper>
+
+  getPlayerInfo(UUID)        1.21: handler.getPlayerListEntry(uuid)
+                             26.1: connection.getPlayerInfo(uuid)
+                             → returns Optional<PlayerInfoWrapper>
+
+WRAPPER: PlayerInfoWrapper
+  Internally holds:
+    1.21: PlayerListEntry  (net.minecraft.client.network.PlayerListEntry)
+    26.1: PlayerInfo       (net.minecraft.client.multiplayer.PlayerInfo)
+
+  Methods:
+    uuid()              both: entry.getProfile().getId()
+    name()              both: entry.getProfile().getName()
+    ping()              both: entry.getLatency()            (TODO: VERIFY 26.1 method name)
+
+  Handler class renames:
+    1.21: net.minecraft.client.network.ClientPlayNetworkHandler
+    26.1: net.minecraft.client.multiplayer.ClientPacketListener
+    1.21: client.getNetworkHandler()    26.1: client.getConnection()
+    1.21: handler.getPlayerList()       26.1: connection.getOnlinePlayers()
+    1.21: handler.getPlayerListEntry(u) 26.1: connection.getPlayerInfo(u)
+
+=============================================================================
+  CATEGORY 7 — ENTITY
+=============================================================================
+
+BRIDGE: EntityBridge  (static)
+  getTypeId(Entity)       1.21: EntityType.getId(e.getType()).toString()
+                          26.1: BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).toString()
+                          → returns String  (always stable "namespace:path" form)
+
+  isLocalPlayer(Entity)   both: instanceof check + isMainPlayer() / isLocalPlayer()
+
+  isInRange(Entity, double)
+                          1.21: entity.isInRange(MinecraftClient.getInstance().player, r)
+                          26.1: entity.isWithinRangeOfCamera(r)  (TODO: VERIFY 26.1)
+
+  Class renames:
+    1.21: net.minecraft.entity.Entity         26.1: net.minecraft.world.entity.Entity
+    1.21: net.minecraft.entity.EntityType     26.1: net.minecraft.world.entity.EntityType
+    1.21: EntityType.getId(type)   (static)   26.1: BuiltInRegistries.ENTITY_TYPE.getKey(type)
+
+=============================================================================
+  CATEGORY 8 — OPTIONS / SETTINGS
+=============================================================================
+
+BRIDGE: OptionsBridge  (static)
+  getGammaValue()     1.21: MinecraftClient.getInstance().options.getGamma().getValue()
+                      26.1: Minecraft.getInstance().options.gamma().get()
+
+  Note: Mutating OptionInstance/SimpleOption requires a mod-local mixin interface
+  (ISimpleOption). That stays in each mod — not in the library.
+
+  Renames:
+    1.21: options.getGamma()          26.1: options.gamma()          (TODO: VERIFY 26.1)
+    1.21: SimpleOption<T>             26.1: OptionInstance<T>
+    1.21: simpleOption.getValue()     26.1: optionInstance.get()
+
+=============================================================================
+  CATEGORY 9 — KEYBINDING
+=============================================================================
+
+BRIDGE: KeybindBridge  (static)
+  register(binding)         both: KeyBindingHelper.registerKeyBinding(binding)
+  isDown(binding)           1.21: binding.isPressed()     26.1: binding.isDown()
+  setDown(binding, bool)    1.21: binding.setPressed(v)   26.1: binding.setDown(v)  (TODO: VERIFY 26.1)
+
+WRAPPER: LibKeybind
+  create(translationKey, keyCode, category)
+    1.21: new KeyBinding(key, InputUtil.Type.KEYSYM, keyCode, categoryString)
+    26.1: new KeyMapping(key, InputConstants.Type.KEYSYM, keyCode, category)  (TODO: VERIFY Category type)
+
+  Methods:
+    isDown()          → KeybindBridge.isDown(this.binding)
+    setDown(boolean)  → KeybindBridge.setDown(this.binding, v)
+    register()        → KeybindBridge.register(this.binding)
+
+  Category:
+    1.21: just a String  (e.g. "key.category.betterplayervisibility.keybinds")
+    26.1: KeyMapping.Category wrapper object  (TODO: VERIFY — may also just be a String)
+
+  Renames:
+    1.21: net.minecraft.client.option.KeyBinding
+    26.1: net.minecraft.client.KeyMapping
+    1.21: net.minecraft.client.util.InputUtil.Type.KEYSYM
+    26.1: net.minecraft.client.Options.InputConstants.Type.KEYSYM
+
+=============================================================================
+  CATEGORY 10 — GAME MODE
+=============================================================================
+
+LibGameMode enum  (stable — mods never import MC GameMode/GameType)
+  CREATIVE, SURVIVAL, ADVENTURE, SPECTATOR
+  toMC()  →  returns the MC-version-specific enum value
+
+BRIDGE: GameModeBridge  (static)
+  getLocalPlayerMode()
+    1.21: MinecraftClient.getInstance().interactionManager.getCurrentGameMode()
+    26.1: Minecraft.getInstance().gameMode.getPlayerMode()  (TODO: VERIFY 26.1)
+
+  isCreative()  →  getLocalPlayerMode() == LibGameMode.CREATIVE
+
+  Renames:
+    1.21: net.minecraft.world.GameMode        26.1: net.minecraft.world.level.GameType
+    1.21: GameMode.CREATIVE                   26.1: GameType.CREATIVE
+    1.21: interactionManager.getCurrentGameMode()  26.1: gameMode.getPlayerMode()  (TODO: VERIFY)
+
+=============================================================================
+  CATEGORY 11 — REGISTRY
+=============================================================================
+
+BRIDGE: RegistryBridge  (static)
+  getEntityTypeIds()
+    1.21: Registries.ENTITY_TYPE.getIds()           → returns Set<Identifier>
+    26.1: BuiltInRegistries.ENTITY_TYPE.keySet()    → may return Set<ResourceKey<...>>
+    Bridge always returns Set<String> ("namespace:path") — callers never see the difference.
+
+  Renames:
+    1.21: net.minecraft.registry.Registries.ENTITY_TYPE
+    26.1: net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE
+    1.21: registry.getIds()      26.1: registry.keySet()  (different return type — see above)
+
+=============================================================================
+  CATEGORY 12 — RESOURCE LOCATION / IDENTIFIER
+=============================================================================
+
+BRIDGE: IdBridge  (static)
+  of(namespace, path)   1.21: new Identifier(namespace, path)
+                        26.1: ResourceLocation.fromNamespaceAndPath(namespace, path)
+  tryParse(combined)    1.21: Identifier.tryParse(combined)
+                        26.1: ResourceLocation.tryBuild(namespace, path)  (split on ":")
+  getPath(id)           both: id.getPath()          (method name unchanged)
+  getNamespace(id)      both: id.getNamespace()     (method name unchanged)
+  toString(id)          both: id.toString()         (method name unchanged)
+
+  Renames:
+    1.21: net.minecraft.util.Identifier
+    26.1: net.minecraft.resources.ResourceLocation
+    1.21: new Identifier(ns, path)          26.1: ResourceLocation.fromNamespaceAndPath(ns, path)
+    1.21: Identifier.tryParse(s)            26.1: ResourceLocation.tryBuild(ns, path)
+
+=============================================================================
+  CATEGORY 13 — COMMAND SUGGESTION HELPERS
+=============================================================================
+
+BRIDGE: SuggestionBridge  (static)
+  matchesSub(input, candidate)
+    1.21: CommandSource.shouldSuggest(input, candidate)
+          (net.minecraft.command.CommandSource)
+    26.1: SharedSuggestionProvider.matchesSubStr(input, candidate)
+          (net.minecraft.commands.SharedSuggestionProvider)
+
+  onlinePlayerNames()   →  uses ConnectionBridge.getOnlinePlayers() + .name()
+  entityTypeIds()       →  uses RegistryBridge.getEntityTypeIds()
+
+=============================================================================
+  CATEGORY 14 — ITEM
+=============================================================================
+
+BRIDGE: ItemBridge  (static)
+  isBarrier(stack)      1.21: stack.isOf(Items.BARRIER)     26.1: stack.is(Items.BARRIER)
+  getMainHandItem()     →  PlayerBridge.get().mainHandItem()
+
+  Renames:
+    1.21: net.minecraft.item.Item           26.1: net.minecraft.world.item.Item
+    1.21: net.minecraft.item.Items          26.1: net.minecraft.world.item.Items
+    1.21: net.minecraft.item.ItemStack      26.1: net.minecraft.world.item.ItemStack
+    1.21: stack.isOf(item)                  26.1: stack.is(item)
+
+=============================================================================
+  CATEGORY 15 — BLOCK / RENDER
+=============================================================================
+
+BRIDGE: BlockRenderBridge  (static)
+  setRenderCutout(block)
+    1.21: BlockRenderLayerMap.putBlock(block, BlockRenderLayer.CUTOUT)
+          (net.minecraft.client.render.BlockRenderLayer)
+    26.1: BlockRenderLayerMap.putBlock(block, RenderType.cutout())
+          (net.minecraft.client.renderer.RenderType)
+
+  Renames:
+    1.21: net.minecraft.block.Blocks        26.1: net.minecraft.world.level.block.Blocks
+    1.21: BlockRenderLayer.CUTOUT           26.1: RenderType.cutout()
+
+=============================================================================
+  CATEGORY 16 — SCREEN / GUI
+=============================================================================
+
+BRIDGE: ScreenBridge  (static)
+  open(screen)          both: Minecraft.getInstance().setScreen(screen)
+
+  LibScreen type alias:
+    1.21: net.minecraft.client.gui.screen.Screen
+    26.1: net.minecraft.client.gui.screens.Screen
+
+  NOTE: Cloth Config (ConfigBuilder etc.) is third-party — no bridging needed.
+
+=============================================================================
+  MIXIN RENAME REFERENCE
+  (not wrappable — listed here as reference for updating mixin files per version)
+=============================================================================
+
+  Mixin target class renames:
+    1.21: ClientPlayNetworkHandler       26.1: ClientPacketListener
+    1.21: AbstractBlock.AbstractBlockState  26.1: BlockBehaviour.BlockStateBase
+    1.21: net.minecraft.entity.Entity    26.1: net.minecraft.world.entity.Entity
+
+  Mixin method renames (confirmed 1.21 name → 26.1 TODO items):
+    1.21: onPlayerRemove                 26.1: handlePlayerInfoRemove   (TODO: VERIFY)
+    1.21: onGameJoin                     26.1: handleLogin              (TODO: VERIFY)
+    1.21: isSideInvisible                26.1: skipRendering            (TODO: VERIFY)
+    1.21: spawnSprintingParticles        26.1: ???                      (TODO: VERIFY)
+    1.21: doesRenderOnFire               26.1: ???                      (TODO: VERIFY)
+    1.21: getRenderType (BarrierBlock)   26.1: getRenderShape           (TODO: VERIFY)
+
+  Shadow field / method renames:
+    1.21: isOf(Block)  (AbstractBlockState shadow)   26.1: is(Block)   (TODO: VERIFY)
+    1.21: BlockRenderType.MODEL                      26.1: RenderShape.MODEL
+
+  Packet class renames:
+    1.21: PlayerRemoveS2CPacket          26.1: ClientboundPlayerInfoRemovePacket
+    1.21: GameJoinS2CPacket              26.1: ClientboundLoginPacket
+
+=============================================================================
+  LIBRARY PROJECT STRUCTURE
+=============================================================================
+
+mobilize-fabric-lib/
+  src/main/java/net/mobilelize/fabriclib/
+    text/
+      TextBridge.java           ← literal(), empty(), translatable()
+      StyleBridge.java          ← withColor(), withFormatting()
+      FormattingBridge.java     ← LibFormatting enum
+    client/
+      ClientBridge.java         ← reloadRenderer(), openScreen()
+      OptionsBridge.java        ← getGammaValue()
+      ScreenBridge.java         ← open()
+    player/
+      PlayerBridge.java         ← get() → MainPlayer
+      MainPlayer.java           ← uuid(), name(), pos(), mainHandItem(), isCreative(), ...
+      PlayerWrapper.java        ← same interface for other online players
+      OnlinePlayersBridge.java  ← getAll(), getByUUID(), getByName()
+    network/
+      ConnectionBridge.java     ← getOnlinePlayers(), getPlayerInfo()
+      PlayerInfoWrapper.java    ← uuid(), name(), ping()
+    world/
+      LevelBridge.java          ← getPlayers(), getEntities()
+      EntityBridge.java         ← getTypeId(), isLocalPlayer(), isInRange()
+    game/
+      GameModeBridge.java       ← getLocalPlayerMode()
+      LibGameMode.java          ← CREATIVE, SURVIVAL, ADVENTURE, SPECTATOR
+    input/
+      KeybindBridge.java        ← register(), isDown(), setDown()
+      LibKeybind.java           ← create(), isDown(), setDown(), register()
+    registry/
+      RegistryBridge.java       ← getEntityTypeIds()
+      IdBridge.java             ← of(), tryParse(), getPath(), getNamespace()
+    item/
+      ItemBridge.java           ← isBarrier(), getMainHandItem()
+    render/
+      BlockRenderBridge.java    ← setRenderCutout()
+    command/
+      SuggestionBridge.java     ← matchesSub(), onlinePlayerNames(), entityTypeIds()
+
+  build.gradle                  ← publishes to Maven Local
+  gradle.properties             ← lib_version, minecraft_version
+  src/main/resources/
+    fabric.mod.json             ← REQUIRED for Loom include (JiJ) to work — see below
+
+  Naming convention:
+    Project/folder name:  mobilize-fabric-lib       (hyphens ok here)
+    Maven artifact ID:    mobilize-fabric-lib        (hyphens ok in Maven)
+    Maven group ID:       net.mobilelize
+    Fabric mod ID:        mobilize_fabric_lib        (underscores — hyphens not allowed in mod IDs)
+    Java package:         net.mobilelize.fabriclib
+
+=============================================================================
+  WHY fabric.mod.json IS REQUIRED (NO SHADOW NEEDED)
+=============================================================================
+
+Fabric Loom's `include` (Jar-in-Jar) ONLY works when the included artifact is
+a valid Fabric mod — it must have a fabric.mod.json in its jar.
+
+Without it: Loom silently ignores the include OR you get NoClassDefFoundError
+at runtime, which forces you to fall back to the Shadow plugin to manually
+bundle the classes. Shadow works but is the wrong tool here.
+
+With fabric.mod.json in the lib: `include` works perfectly, no Shadow needed
+in any consuming mod ever.
+
+LIBRARY fabric.mod.json  (src/main/resources/fabric.mod.json):
+  {
+    "schemaVersion": 1,
+    "id": "mobilize_fabric_lib",
+    "version": "${version}",
+    "name": "Mobilize Fabric Lib",
+    "description": "Fabric bridge/wrapper library for mobilelize mods",
+    "environment": "client",
+    "depends": {
+      "fabricloader": ">=0.14.0",
+      "minecraft": "*"
+    }
+  }
+
+LIBRARY build.gradle — inject version into fabric.mod.json at build time:
+  processResources {
+      inputs.property "version", project.version
+      filesMatching("fabric.mod.json") {
+          expand "version": project.version
+      }
+  }
+
+LIBRARY build.gradle — publish to Maven Local:
+  publishing {
+      publications {
+          mavenJava(MavenPublication) {
+              groupId    = "net.mobilelize"
+              artifactId = "mobilize-fabric-lib"
+              version    = "${lib_version}+${minecraft_version}"
+              from components.java
+          }
+      }
+  }
+
+=============================================================================
+  GRADLE SETUP (CONSUMING MOD)
+=============================================================================
+
+// gradle.properties in each mod
+mobilize_fabric_lib_version=1.0.0+1.21
+
+// build.gradle
+repositories { mavenLocal() }
+dependencies {
+    modImplementation "net.mobilelize:mobilize-fabric-lib:${mobilize_fabric_lib_version}"
+    include           "net.mobilelize:mobilize-fabric-lib:${mobilize_fabric_lib_version}"
+    // No Shadow plugin needed — Loom handles bundling via JiJ
+}
+
+// If you ever make a NeoForge version, it would be a separate project:
+//   net.mobilelize:mobilize-neoforge-lib:1.0.0+1.21
+// Same bridge interfaces, different MC API calls inside.
+
+=============================================================================
+  TODO: VERIFY IN 26.1 DECOMPILED JAR
+=============================================================================
+
+  [ ] options.gamma()                         — field name for gamma OptionInstance
+  [ ] gameMode.getPlayerMode()                — InteractionManager renamed, check method
+  [ ] level.entitiesForRendering()            — ClientLevel method name for renderable entities
+  [ ] entity.isWithinRangeOfCamera(r)         — exact name/signature on Entity
+  [ ] player.position() / player.blockPosition() — Vec3/BlockPos getters on AbstractClientPlayer
+  [ ] KeyMapping.setDown(boolean)             — may be consumeClick() or similar
+  [ ] KeyMapping.Category                     — inner class or still just a String category?
+  [ ] connection.getPlayerInfo(UUID)          — exact method name on ClientPacketListener
+  [ ] entry.getLatency()                      — PlayerInfo ping method name
+  [ ] BuiltInRegistries.ENTITY_TYPE.keySet()  — ResourceLocation or ResourceKey<...>?
+  [ ] BLOCK_MARKER_ITEMS in ClientLevel       — static field name
+  [ ] EntityRenderDispatcher class name       — EntityRenderDispatcher or EntityRenderManager?
+  [ ] Mixin: handlePlayerInfoRemove           — in ClientPacketListener
+  [ ] Mixin: handleLogin                      — in ClientPacketListener
+  [ ] Mixin: getRenderShape                   — in BarrierBlock
+  [ ] Mixin: skipRendering                    — in BlockBehaviour.BlockStateBase
+  [ ] Mixin: spawnSprintingParticles          — Mojang name in Entity
+  [ ] Mixin: doesRenderOnFire                 — Mojang name in Entity
+
+=============================================================================

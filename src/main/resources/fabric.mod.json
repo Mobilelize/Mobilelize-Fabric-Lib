@@ -1,0 +1,27 @@
+{
+	"schemaVersion": 1,
+	"id": "mobilelize_fabric_lib",
+	"version": "${version}",
+	"name": "Mobilelize Fabric Lib",
+	"description": "Fabric bridge/wrapper library for Mobilelize mods. If you seeing this than you have a mod installed my Mobilelize that uses this Library",
+	"authors": [
+		"Mobilelize"
+	],
+	"license": "CC0-1.0",
+	"icon": "assets/mobilelize-fabric-lib/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"net.mobilelize.fabriclib.MobilelizeFabricLibrary"
+		],
+		"client": [
+			"net.mobilelize.fabriclib.MobilelizeFabricLibraryClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.18.5",
+		"minecraft": "~1.21",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
