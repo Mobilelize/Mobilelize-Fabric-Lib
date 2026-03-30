@@ -1,11 +1,11 @@
 package net.mobilelize.fabriclib.render;
 
+import net.minecraft.client.util.SkinTextures;
 import net.mobilelize.fabriclib.client.LzClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.PlayerSkinDrawer;
 import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
 
 /**
  * General-purpose draw utilities for custom MC screens.
@@ -122,7 +122,7 @@ public final class LzDraw {
      * 1.21 (Yarn): PlayerSkinDrawer.draw(ctx, skin, x, y, size)
      * 26.1 (Mojang): TODO — verify PlayerSkinDrawer rename
      */
-    public static void drawPlayerHead(DrawContext ctx, Identifier skin, int x, int y, int size) {
+    public static void drawPlayerHead(DrawContext ctx, SkinTextures skin, int x, int y, int size) {
         if (skin == null) return;
         PlayerSkinDrawer.draw(ctx, skin, x, y, size);
     }
