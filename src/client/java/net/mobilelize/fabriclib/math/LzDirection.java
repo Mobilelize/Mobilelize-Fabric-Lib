@@ -50,7 +50,7 @@ public enum LzDirection {
      * The axis this direction lies on: {@code "x"}, {@code "y"}, or {@code "z"}.
      */
     public String axis() {
-        return mcDir.getAxis().getName();
+        return mcDir.getAxis().name();
     }
 
     /**
