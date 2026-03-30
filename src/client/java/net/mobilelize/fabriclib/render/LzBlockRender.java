@@ -1,8 +1,9 @@
 package net.mobilelize.fabriclib.render;
 
-import net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap;
+import net.fabricmc.fabric.api.client.rendering.v1.BlockRenderLayerMap;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
+import net.minecraft.client.render.BlockRenderLayer;
 import net.minecraft.client.render.RenderLayer;
 
 /**
@@ -20,7 +21,7 @@ public final class LzBlockRender {
      * Typically called during mod initialization.
      */
     public static void setCutout(Block block) {
-        BlockRenderLayerMap.INSTANCE.putBlock(block, RenderLayer.getCutout());
+        BlockRenderLayerMap.putBlock(block, BlockRenderLayer.CUTOUT);
     }
 
     /**
@@ -28,6 +29,6 @@ public final class LzBlockRender {
      * Convenience method so mods don't need to import net.minecraft.block.Blocks.
      */
     public static void setBarrierCutout() {
-        BlockRenderLayerMap.INSTANCE.putBlock(Blocks.BARRIER, RenderLayer.getCutout());
+        BlockRenderLayerMap.putBlock(Blocks.BARRIER, BlockRenderLayer.CUTOUT);
     }
 }
